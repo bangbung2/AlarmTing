@@ -7,14 +7,14 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.Ringtone;
-import android.media.RingtoneManager;
-import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.List;
 import java.util.Locale;
 
 public class AlarmReceiver extends BroadcastReceiver {
+
+    private static final String CH = "alarm_silent";
 
     @Override
     public void onReceive(Context c, Intent in) {
@@ -23,40 +23,39 @@ public class AlarmReceiver extends BroadcastReceiver {
         for (Alarm a : l) {
             if (a.id != id) continue;
             if (!a.on) return;
-            ring(c, a);
+
+            notif(c, a);
+
+            // Suara diputar sendiri (1x), notifikasi dibuat senyap
+            final PendingResult pr = goAsync();
+            final boolean[] fin = {false};
+            final Runnable finish = () -> {
+                if (!fin[0]) { fin[0] = true; pr.finish(); }
+            };
+            Tone.play(c, a.tone, finish);
+            new Handler(Looper.getMainLooper()).postDelayed(finish, 6000);
+
             if (a.days == 0) a.on = false; else a.schedule(c);
             Alarm.save(c, l);
             return;
         }
     }
 
-    // Bunyi 1x lewat channel notifikasi (suara channel hanya diputar sekali, tanpa loop)
-    static void ring(Context c, Alarm a) {
+    private static void notif(Context c, Alarm a) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        Uri uri = a.tone.isEmpty()
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                : Uri.parse(a.tone);
-        String chId = "t" + Integer.toHexString(uri.toString().hashCode());
-
-        if (nm.getNotificationChannel(chId) == null) {
-            String name = "Nada";
-            try {
-                Ringtone r = RingtoneManager.getRingtone(c, uri);
-                if (r != null) name = r.getTitle(c);
-            } catch (Exception ignored) { }
-            NotificationChannel ch = new NotificationChannel(chId, "Nada: " + name,
-                    NotificationManager.IMPORTANCE_HIGH);
-            ch.setSound(uri, new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
+        if (nm.getNotificationChannel(CH) == null) {
+            // bersihkan channel bernada versi lama
+            for (NotificationChannel old : nm.getNotificationChannels()) {
+                if (old.getId().startsWith("t")) nm.deleteNotificationChannel(old.getId());
+            }
+            NotificationChannel ch = new NotificationChannel(CH, "Alarm", NotificationManager.IMPORTANCE_HIGH);
+            ch.setSound(null, null);
             ch.enableVibration(false);
             nm.createNotificationChannel(ch);
         }
-
         PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(c, chId)
+        Notification n = new Notification.Builder(c, CH)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(a.label.isEmpty() ? "Alarm" : a.label)
                 .setContentText(String.format(Locale.US, "%02d:%02d", a.hour, a.min))

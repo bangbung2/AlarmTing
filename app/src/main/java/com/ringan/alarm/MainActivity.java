@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -36,7 +37,6 @@ public class MainActivity extends Activity {
 
     private final List<Alarm> list = new ArrayList<>();
     private BaseAdapter ad;
-    private Alarm picking;
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
@@ -213,29 +213,38 @@ public class MainActivity extends Activity {
         }, a.hour, a.min, true).show();
     }
 
-    private void pickTone(Alarm a) {
-        picking = a;
-        Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
-        i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,
-                RingtoneManager.TYPE_NOTIFICATION | RingtoneManager.TYPE_ALARM);
-        i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
-        i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
-        i.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Pilih nada alarm");
-        i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
-                a.tone.isEmpty() ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                        : Uri.parse(a.tone));
-        startActivityForResult(i, 7);
+    private MediaPlayer prev;
+
+    private void stopPreview() {
+        try {
+            if (prev != null) { prev.stop(); prev.release(); }
+        } catch (Exception ignored) { }
+        prev = null;
     }
 
-    @Override
-    @SuppressWarnings("deprecation")
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        if (req == 7 && res == RESULT_OK && data != null && picking != null) {
-            Uri u = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
-            picking.tone = u == null ? "" : u.toString();
-            commit(picking);
+    private void pickTone(final Alarm a) {
+        final List<Tone.Item> items = Tone.list(this);
+        String[] names = new String[items.size()];
+        int sel = 0;
+        for (int i = 0; i < names.length; i++) {
+            names[i] = items.get(i).title;
+            if (items.get(i).uri.equals(a.tone)) sel = i;
         }
+        final int[] chosen = {sel};
+        new AlertDialog.Builder(this)
+                .setTitle("Pilih nada")
+                .setSingleChoiceItems(names, sel, (d, w) -> {
+                    chosen[0] = w;
+                    stopPreview();
+                    prev = Tone.play(this, items.get(w).uri, null);
+                })
+                .setPositiveButton("Simpan", (d, w) -> {
+                    a.tone = items.get(chosen[0]).uri;
+                    commit(a);
+                })
+                .setNegativeButton("Batal", null)
+                .setOnDismissListener(d -> stopPreview())
+                .show();
     }
 
     private void editDays(final Alarm a) {
